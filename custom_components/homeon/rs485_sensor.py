@@ -88,11 +88,14 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
 
     async def _async_update_data(self) -> dict[int, ModuleState]:
         try:
-            if self.serial_port:
+            if self._bus is not None:
                 async with self._serial_lock:
-                    return await self.hass.async_add_executor_job(
-                        partial(read_serial_states, self.serial_port, self.modules, bus=self._bus)
+                    states = await self.hass.async_add_executor_job(
+                        self._bus.read_states, self.modules
                     )
+                if not states:
+                    raise UpdateFailed("No RS485 states received after reopening the serial port")
+                return states
             outputs = await async_read_outputs(self.host, self.port, self.modules)
             return {module: ModuleState(outputs=ports) for module, ports in outputs.items()}
         except (OSError, ValueError, TimeoutError) as err:

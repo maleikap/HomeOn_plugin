@@ -176,6 +176,17 @@ class SerialBus:
             self._closed = True
             self._close_adapter()
 
+    def read_states(self, modules: tuple[int, ...]) -> dict[int, ModuleState]:
+        """Retry one read-only poll after reopening a silent bus."""
+        states = read_serial_states(self.port, modules, bus=self)
+        if states:
+            return states
+        _LOGGER.debug("RS485 returned no states; reopening the serial port for one retry")
+        with self._lock:
+            self._close_adapter()
+        time.sleep(0.25)
+        return read_serial_states(self.port, modules, bus=self)
+
     def feed(self, adapter, byte: int) -> tuple[int, bytes] | None:
         packet = self._reader.feed(byte)
         if packet is None or len(packet) < 7 or packet[4] not in self.modules:
@@ -244,6 +255,7 @@ def read_serial_states(
         raise ValueError("An output command requires exactly one module")
     results = {}
     diagnostics = []
+    queried_modules = set()
     owned = bus is None
     bus = bus or SerialBus(port, modules)
     try:
@@ -255,6 +267,7 @@ def read_serial_states(
                     bus.wait_for_ack(adapter)
                 request = _request(module, bytes((QUERY_STATE,)))
                 adapter.write(request)
+                queried_modules.add(module)
                 deadline = time.monotonic() + 0.6
                 received = bytearray()
                 received_count = valid_packets = 0
@@ -266,18 +279,21 @@ def read_serial_states(
                     if len(received) < 48:
                         received.extend(byte)
                     decoded = bus.feed(adapter, byte[0])
-                    if decoded is None or decoded[0] != module:
+                    if decoded is None:
                         continue
-                    valid_packets += 1
-                    payload = decoded[1]
+                    sender, payload = decoded
+                    if sender not in queried_modules:
+                        continue
+                    if sender == module:
+                        valid_packets += 1
                     if len(payload) % 3:
                         continue
                     for index in range(0, len(payload), 3):
                         opcode, channel, value = payload[index:index + 3]
                         if opcode == IS_OUT and value in (0, 1):
-                            results.setdefault(module, ModuleState()).outputs[channel] = bool(value)
+                            results.setdefault(sender, ModuleState()).outputs[channel] = bool(value)
                         elif opcode == IS_POSITION and value <= 100:
-                            results.setdefault(module, ModuleState()).positions[channel] = value
+                            results.setdefault(sender, ModuleState()).positions[channel] = value
                 diagnostics.append(
                     f"module={module} TX={request.hex()} RX={received.hex() or '-'} "
                     f"bytes={received_count} valid_frames={valid_packets}"
