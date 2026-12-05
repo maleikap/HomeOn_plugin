@@ -98,3 +98,16 @@ odpowiedzi. Atrybut `outputs` zawiera stany portów według ich numerów, np.
 `{"0": true, "1": false}`. Integracja ponawia odczyt co około 30 sekund.
 Gdy moduł przestanie odpowiadać, jego sensor będzie niedostępny.
 Ten tryb wysyła wyłącznie żądanie odczytu `query_state`.
+
+### Lokalny konwerter USB–RS485 bez mastera
+
+Podłącz konwerter USB–RS485 do maszyny z Home Assistant i do magistrali
+sterowników. Dodaj **HomeOn Automation → Lokalny konwerter USB–RS485**,
+wybierz port (najlepiej `/dev/serial/by-id/…`) i wpisz adresy modułów.
+Home Assistant zajmuje adres **PJON 253**, więc nie wpisuj go na liście modułów.
+Port pracuje z parametrami **9600, 8N1**. Tryb lokalny wymaga wolnego portu
+i odpytuje wyłącznie stany przekaźników.
+
+Tryb lokalny implementuje krótki format ramek PJON ThroughSerial i
+potwierdzenie oparte na ostatnim bajcie pakietu. Zgodność z konkretną wersją
+oprogramowania sterowników wymaga sprawdzenia na magistrali.

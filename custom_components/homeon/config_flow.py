@@ -11,8 +11,7 @@ from homeassistant.data_entry_flow import FlowResult
 
 from .api import HomeOnAPI, HomeOnConnectionError
 from .const import CONF_HOST, CONF_PORT, DEFAULT_HOST, DEFAULT_PORT, DOMAIN
-
-
+from .pjon_serial import CONF_SERIAL_PORT, LOCAL_ADDRESS, read_serial_outputs, serial_ports
 from .rs485 import (
     CONF_RS485_MODULES,
     DEFAULT_RS485_PORT,
@@ -29,7 +28,7 @@ class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None) -> FlowResult:
         """Choose the HomeOn transport."""
         return self.async_show_menu(
-            step_id="user", menu_options=["websocket", "rs485"]
+            step_id="user", menu_options=["rs485_usb", "websocket", "rs485"]
         )
 
     async def async_step_websocket(
@@ -121,3 +120,53 @@ class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(step_id="rs485", data_schema=schema, errors=errors)
+
+    async def async_step_rs485_usb(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Choose a local USB adapter connected to the direct PJON bus."""
+        ports = await self.hass.async_add_executor_job(serial_ports)
+        if not ports:
+            return self.async_abort(reason="no_serial_ports")
+
+        errors: dict[str, str] = {}
+        values = user_input or {}
+        if user_input is not None:
+            port = user_input[CONF_SERIAL_PORT]
+            try:
+                modules = parse_modules(user_input[CONF_RS485_MODULES])
+            except ValueError:
+                modules = ()
+            if not modules or LOCAL_ADDRESS in modules:
+                errors[CONF_RS485_MODULES] = "invalid_serial_modules"
+            elif port not in ports:
+                errors[CONF_SERIAL_PORT] = "serial_port_unavailable"
+            else:
+                await self.async_set_unique_id(f"rs485-usb:{port}")
+                self._abort_if_unique_id_configured()
+                try:
+                    outputs = await self.hass.async_add_executor_job(
+                        read_serial_outputs, port, modules
+                    )
+                except OSError:
+                    errors["base"] = "serial_port_unavailable"
+                else:
+                    if outputs:
+                        return self.async_create_entry(
+                            title="HomeOn USB–RS485",
+                            data={CONF_SERIAL_PORT: port, CONF_RS485_MODULES: list(modules)},
+                        )
+                    errors["base"] = "no_rs485_outputs"
+
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_SERIAL_PORT,
+                    default=values.get(CONF_SERIAL_PORT, next(iter(ports))),
+                ): vol.In(ports),
+                vol.Required(
+                    CONF_RS485_MODULES, default=values.get(CONF_RS485_MODULES, "")
+                ): str,
+            }
+        )
+        return self.async_show_form(step_id="rs485_usb", data_schema=schema, errors=errors)

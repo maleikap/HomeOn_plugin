@@ -6,7 +6,8 @@
         "title": "Wybierz połączenie z HomeOn",
         "menu_options": {
           "websocket": "Serwer WebSocket",
-          "rs485": "USB–RS485 przez HomeOn Server"
+          "rs485": "USB–RS485 przez HomeOn Server",
+          "rs485_usb": "Lokalny konwerter USB–RS485"
         }
       },
       "websocket": {
@@ -25,6 +26,14 @@
           "port": "Port TCP",
           "rs485_modules": "Adresy modułów, np. 6, 8, 9"
         }
+      },
+      "rs485_usb": {
+        "title": "Wybierz konwerter USB–RS485",
+        "description": "Home Assistant używa adresu PJON 253 i portu szeregowego 9600 8N1.",
+        "data": {
+          "serial_port": "Konwerter USB",
+          "rs485_modules": "Adresy modułów, np. 6, 8, 9"
+        }
       }
     },
     "error": {
@@ -32,10 +41,13 @@
       "unknown": "Wystąpił nieoczekiwany błąd. Sprawdź dziennik Home Assistant.",
       "invalid_host": "Podaj adres serwera.",
       "invalid_rs485_modules": "Podaj od 1 do 32 adresów od 1 do 254, oddzielonych przecinkami.",
-      "no_rs485_outputs": "Serwer nie zwrócił stanu wyjść. Sprawdź adresy modułów i magistralę RS485."
+      "no_rs485_outputs": "Serwer nie zwrócił stanu wyjść. Sprawdź adresy modułów i magistralę RS485.",
+      "invalid_serial_modules": "Podaj od 1 do 32 adresów od 1 do 254, bez adresu 253.",
+      "serial_port_unavailable": "Port USB jest niedostępny lub zajęty."
     },
     "abort": {
-      "already_configured": "Ten sterownik HomeOn jest już skonfigurowany."
+      "already_configured": "Ten sterownik HomeOn jest już skonfigurowany.",
+      "no_serial_ports": "Home Assistant nie widzi żadnego portu szeregowego USB."
     }
   }
 }
