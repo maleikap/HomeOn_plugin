@@ -6,15 +6,19 @@ from typing import Any
 
 from homeassistant.components.cover import (
     ATTR_POSITION,
+    CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
 )
 from homeassistant.core import callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import HomeOnConfigEntry
-from .const import DeviceType, OutputValue
+from .const import DOMAIN, DeviceType, OutputValue
 from .entity import HomeOnEntity
+from .rs485_sensor import HomeOnRS485Coordinator
 
 
 async def async_setup_entry(
@@ -24,6 +28,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up HomeOn covers."""
     api = config_entry.runtime_data
+    if isinstance(api, HomeOnRS485Coordinator):
+        _setup_rs485_covers(config_entry, api, async_add_entities)
+        return
 
     @callback
     def add_covers(device: int, config: dict[str, Any], **kwargs: Any) -> None:
@@ -137,3 +144,53 @@ class HomeOnCover(HomeOnEntity, CoverEntity):
         controller_position = max(0, min(100, int(round(value))))
         self._attr_current_cover_position = 100 - controller_position
         self._write_state()
+
+
+def _setup_rs485_covers(entry, coordinator, async_add_entities) -> None:
+    added: set[tuple[int, int]] = set()
+
+    @callback
+    def add_reported_blinds() -> None:
+        entities = []
+        for module, state in (coordinator.data or {}).items():
+            for channel in state.blind_channels:
+                key = (module, channel)
+                if key not in added:
+                    added.add(key)
+                    entities.append(HomeOnRS485Cover(coordinator, module, channel))
+        if entities:
+            async_add_entities(entities)
+
+    entry.async_on_unload(coordinator.async_add_listener(add_reported_blinds))
+    add_reported_blinds()
+
+
+class HomeOnRS485Cover(CoordinatorEntity, CoverEntity):
+    """Provide movement commands for one blind on a local RS485 module."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = CoverDeviceClass.SHUTTER
+    _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+
+    def __init__(self, coordinator, module: int, channel: int) -> None:
+        super().__init__(coordinator)
+        self._module = module
+        self._channel = channel
+        address = f"rs485:{coordinator.endpoint}:{module}"
+        self._attr_unique_id = f"{address}:cover:{channel}"
+        self._attr_name = f"Roleta {channel + 1}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, address)})
+
+    @property
+    def available(self) -> bool:
+        state = (self.coordinator.data or {}).get(self._module)
+        return super().available and state is not None and self._channel in state.blind_channels
+
+    async def async_open_cover(self, **kwargs: Any) -> None:
+        await self.coordinator.async_move_blind(self._module, self._channel, OutputValue.UP)
+
+    async def async_close_cover(self, **kwargs: Any) -> None:
+        await self.coordinator.async_move_blind(self._module, self._channel, OutputValue.DOWN)
+
+    async def async_stop_cover(self, **kwargs: Any) -> None:
+        await self.coordinator.async_move_blind(self._module, self._channel, OutputValue.STOP)

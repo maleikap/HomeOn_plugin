@@ -35,6 +35,13 @@ class ModuleState:
     outputs: dict[int, bool] = field(default_factory=dict)
     inputs: dict[int, int] = field(default_factory=dict)
 
+    @property
+    def blind_channels(self) -> tuple[int, ...]:
+        """Identify the three-channel blind modules used on this bus."""
+        if not self.outputs and self.inputs.keys() == {0, 1, 2}:
+            return (0, 1, 2)
+        return ()
+
 
 def serial_ports() -> dict[str, str]:
     """List local USB serial ports, preferring stable names."""
@@ -77,6 +84,16 @@ def _request(module: int, payload: bytes) -> bytes:
     header = bytes((module, SENDER | ACK, 6 + len(payload)))
     packet = header + bytes((_crc8(header), LOCAL_ADDRESS)) + payload
     return _frame(packet + bytes((_crc8(packet),)))
+
+
+def send_blind_command(port: str, module: int, channel: int, command: int) -> None:
+    """Send one native blind command and require the PJON link ACK."""
+    with serial.Serial(port, BAUD_RATE, timeout=0.15, write_timeout=1, exclusive=True) as adapter:
+        adapter.reset_input_buffer()
+        adapter.write(_request(module, bytes((SET_OUT, channel, command))))
+        adapter.flush()
+        if adapter.read(1) != LEGACY_ACK:
+            raise TimeoutError("No PJON acknowledgement")
 
 
 class _FrameReader:
