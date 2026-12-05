@@ -25,8 +25,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeOnConfigEntry) -> bo
     if CONF_RS485_MODULES in entry.data:
         coordinator = HomeOnRS485Coordinator(hass, entry)
         entry.runtime_data = coordinator
-        await coordinator.async_refresh()
-        await hass.config_entries.async_forward_entry_setups(entry, _rs485_platforms(entry.runtime_data))
+        try:
+            await coordinator.async_refresh()
+            await hass.config_entries.async_forward_entry_setups(entry, _rs485_platforms(coordinator))
+        except BaseException:
+            await coordinator.async_close()
+            raise
+        coordinator.start_listener(entry)
         return True
 
     api = HomeOnAPI(hass, entry.data[CONF_HOST], entry.data[CONF_PORT])
@@ -40,7 +45,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeOnConfigEntry) -> bo
 async def async_unload_entry(hass: HomeAssistant, entry: HomeOnConfigEntry) -> bool:
     """Unload a HomeOn config entry."""
     if isinstance(entry.runtime_data, HomeOnRS485Coordinator):
-        return await hass.config_entries.async_unload_platforms(entry, _rs485_platforms(entry.runtime_data))
+        coordinator = entry.runtime_data
+        unloaded = await hass.config_entries.async_unload_platforms(entry, _rs485_platforms(coordinator))
+        if unloaded:
+            await coordinator.async_close()
+        return unloaded
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:

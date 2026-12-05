@@ -183,8 +183,14 @@ class HomeOnRS485Cover(CoordinatorEntity, CoverEntity):
 
     @property
     def is_closed(self) -> bool | None:
-        """The local RS485 module does not report a closed position."""
-        return None
+        position = self.current_cover_position
+        return None if position is None else position == 0
+
+    @property
+    def current_cover_position(self) -> int | None:
+        state = (self.coordinator.data or {}).get(self._module)
+        value = state.positions.get(self._channel) if state is not None else None
+        return None if value is None else 100 - value
 
     @property
     def available(self) -> bool:

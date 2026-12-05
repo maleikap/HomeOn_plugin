@@ -6,6 +6,7 @@ from functools import partial
 import logging
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
@@ -15,10 +16,11 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .const import CONF_HOST, CONF_PORT, DOMAIN, OutputValue
-from .pjon_serial import CONF_SERIAL_PORT, ModuleState, read_serial_states, send_blind_command
+from .pjon_serial import CONF_SERIAL_PORT, ModuleState, SerialBus, read_serial_states, send_blind_command
 from .rs485 import CONF_RS485_MODULES, async_read_outputs
 
 _LOGGER = logging.getLogger(__name__)
+INPUT_EVENT = "homeon_rs485_input"
 
 
 class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
@@ -41,13 +43,55 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
         )
         self.modules = tuple(entry.data[CONF_RS485_MODULES])
         self._serial_lock = asyncio.Lock()
+        self._listener = None
+        self.input_values: dict[tuple[int, int], int] = {}
+        self._bus = (
+            SerialBus(self.serial_port, self.modules, self._schedule_input)
+            if self.serial_port else None
+        )
+
+    def _schedule_input(self, module: int, channel: int, value: int) -> None:
+        self.hass.loop.call_soon_threadsafe(self._publish_input, module, channel, value)
+
+    @callback
+    def _publish_input(self, module: int, channel: int, value: int) -> None:
+        self.input_values[(module, channel)] = value
+        self.hass.bus.async_fire(INPUT_EVENT, {
+            "endpoint": self.endpoint,
+            "module": module,
+            "channel": channel + 1,
+            "value": value,
+        })
+
+    async def async_listen(self) -> None:
+        if self._bus is None:
+            return
+        while True:
+            try:
+                async with self._serial_lock:
+                    await self.hass.async_add_executor_job(self._bus.listen)
+            except OSError:
+                await asyncio.sleep(2)
+
+    def start_listener(self, entry) -> None:
+        if self._bus is not None:
+            self._listener = entry.async_create_background_task(
+                self.hass, self.async_listen(), "HomeOn RS485 event listener"
+            )
+
+    async def async_close(self) -> None:
+        if self._listener is not None:
+            self._listener.cancel()
+            await asyncio.gather(self._listener, return_exceptions=True)
+        if self._bus is not None:
+            await self.hass.async_add_executor_job(self._bus.close)
 
     async def _async_update_data(self) -> dict[int, ModuleState]:
         try:
             if self.serial_port:
                 async with self._serial_lock:
                     return await self.hass.async_add_executor_job(
-                        read_serial_states, self.serial_port, self.modules
+                        partial(read_serial_states, self.serial_port, self.modules, bus=self._bus)
                     )
             outputs = await async_read_outputs(self.host, self.port, self.modules)
             return {module: ModuleState(outputs=ports) for module, ports in outputs.items()}
@@ -71,6 +115,7 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
                         self.serial_port,
                         (module,),
                         output_command=(channel, enabled),
+                        bus=self._bus,
                     )
                 )
             except (OSError, ValueError, TimeoutError) as err:
@@ -101,7 +146,7 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
                 raise HomeAssistantError("The RS485 blind is unavailable")
             try:
                 await self.hass.async_add_executor_job(
-                    send_blind_command, self.serial_port, module, channel, command
+                    send_blind_command, self.serial_port, module, channel, command, self._bus
                 )
             except (OSError, ValueError, TimeoutError) as err:
                 raise HomeAssistantError(f"Unable to confirm delivery of RS485 blind command: {err}") from err
@@ -138,7 +183,7 @@ class HomeOnRS485Module(CoordinatorEntity, SensorEntity):
             return None
         state = self.coordinator.data[self._module]
         if self.coordinator.serial_port:
-            return len(state.outputs) + len(state.inputs)
+            return len(state.outputs) + len(state.positions)
         return sum(state.outputs.values())
 
     @property
@@ -148,5 +193,9 @@ class HomeOnRS485Module(CoordinatorEntity, SensorEntity):
         state = self.coordinator.data[self._module]
         attributes = {"outputs": {str(port): value for port, value in sorted(state.outputs.items())}}
         if self.coordinator.serial_port:
-            attributes["inputs"] = {str(port): value for port, value in sorted(state.inputs.items())}
+            attributes["positions"] = {str(port): 100 - value for port, value in sorted(state.positions.items())}
+            attributes["inputs"] = {
+                str(port): value for (module, port), value in sorted(self.coordinator.input_values.items())
+                if module == self._module
+            }
         return attributes
