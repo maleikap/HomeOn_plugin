@@ -1,9 +1,12 @@
 """Read-only HomeOn RS485 module sensors."""
 
+import asyncio
 from datetime import timedelta
+from functools import partial
 import logging
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -37,17 +40,52 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
             else f"{self.host.lower()}:{self.port}"
         )
         self.modules = tuple(entry.data[CONF_RS485_MODULES])
+        self._serial_lock = asyncio.Lock()
 
     async def _async_update_data(self) -> dict[int, ModuleState]:
         try:
             if self.serial_port:
-                return await self.hass.async_add_executor_job(
-                    read_serial_states, self.serial_port, self.modules
-                )
+                async with self._serial_lock:
+                    return await self.hass.async_add_executor_job(
+                        read_serial_states, self.serial_port, self.modules
+                    )
             outputs = await async_read_outputs(self.host, self.port, self.modules)
             return {module: ModuleState(outputs=ports) for module, ports in outputs.items()}
         except (OSError, ValueError, TimeoutError) as err:
             raise UpdateFailed(f"HomeOn RS485 {self.endpoint}: {err}") from err
+
+
+    async def async_set_output(self, module: int, channel: int, enabled: bool) -> None:
+        """Send an explicit output command and verify the result by reading the module."""
+        async with self._serial_lock:
+            data = self.data or {}
+            state = data.get(module)
+            if not self.serial_port or not self.last_update_success or state is None or channel not in state.outputs:
+                raise HomeAssistantError("The RS485 output is unavailable")
+            if state.outputs[channel] == enabled:
+                return
+            try:
+                response = await self.hass.async_add_executor_job(
+                    partial(
+                        read_serial_states,
+                        self.serial_port,
+                        (module,),
+                        output_command=(channel, enabled),
+                    )
+                )
+            except (OSError, ValueError, TimeoutError) as err:
+                raise HomeAssistantError(f"Unable to send RS485 output command: {err}") from err
+
+            confirmed = {**data}
+            if module in response:
+                confirmed[module] = response[module]
+            else:
+                confirmed.pop(module, None)
+            self.async_set_updated_data(confirmed)
+            if module not in response or response[module].outputs.get(channel) is not enabled:
+                raise HomeAssistantError(
+                    f"RS485 module {module} did not confirm the requested state of output {channel}"
+                )
 
 
 class HomeOnRS485Module(CoordinatorEntity, SensorEntity):

@@ -22,6 +22,7 @@ ACK = 0x04
 CRC32 = 0x20
 PACKET_ID = 0x80
 QUERY_STATE = 0x03
+SET_OUT = 0x04
 IS_OUT = 0x06
 IS_IN = 0x07
 LEGACY_ACK = b"\x06"
@@ -72,9 +73,9 @@ def _frame(packet: bytes) -> bytes:
     return bytes(frame)
 
 
-def _query(module: int) -> bytes:
-    header = bytes((module, SENDER | ACK, 7))
-    packet = header + bytes((_crc8(header), LOCAL_ADDRESS, QUERY_STATE))
+def _request(module: int, payload: bytes) -> bytes:
+    header = bytes((module, SENDER | ACK, 6 + len(payload)))
+    packet = header + bytes((_crc8(header), LOCAL_ADDRESS)) + payload
     return _frame(packet + bytes((_crc8(packet),)))
 
 
@@ -127,15 +128,26 @@ def _payload(packet: bytes, module: int) -> bytes | None:
 
 
 def read_serial_states(
-    port: str, modules: tuple[int, ...], report_setup_failure: bool = False
+    port: str,
+    modules: tuple[int, ...],
+    report_setup_failure: bool = False,
+    *,
+    output_command: tuple[int, bool] | None = None,
 ) -> dict[int, ModuleState]:
     """Read configured modules using address 253 and an exclusive serial port."""
+    if output_command is not None and len(modules) != 1:
+        raise ValueError("An output command requires exactly one module")
     results = {}
     diagnostics = []
     with serial.Serial(port, BAUD_RATE, timeout=0.05, write_timeout=1, exclusive=True) as adapter:
         for module in modules:
             adapter.reset_input_buffer()
-            request = _query(module)
+            if output_command is not None:
+                channel, enabled = output_command
+                adapter.write(_request(module, bytes((SET_OUT, channel, int(enabled)))))
+                adapter.flush()
+                adapter.read(1)
+            request = _request(module, bytes((QUERY_STATE,)))
             adapter.write(request)
             adapter.flush()
             frame_reader = _FrameReader()

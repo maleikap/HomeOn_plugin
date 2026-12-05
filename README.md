@@ -116,3 +116,10 @@ potwierdzenie bajtem `0x06`, zgodnie z analizowanym firmware ATmega1284. Zgodno�
 oprogramowania sterowników wymaga sprawdzenia na magistrali. Gdy konfiguracja
 nie odbierze stanów, dziennik Home Assistant pokaże liczbę odebranych bajtów,
 poprawnych ramek i próbkę danych RX dla każdego adresu.
+
+Po odebraniu stanu wyjścia tryb lokalny tworzy dla niego przełącznik
+**Wyjście 1**, **Wyjście 2** itd. Nazwy numerują wyjścia od 1, a atrybut
+`outputs` pokazuje numery kanałów z magistrali, zaczynające się od 0.
+Po zmianie stanu integracja odpytuje moduł i aktualizuje przełącznik na
+podstawie odpowiedzi. Moduły, które zgłaszają wyłącznie wejścia, nie mają
+przełączników.
