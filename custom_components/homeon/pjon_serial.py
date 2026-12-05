@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import time
 from zlib import crc32
@@ -19,6 +20,9 @@ ACK = 0x04
 CRC32 = 0x20
 QUERY_STATE = 0x03
 IS_OUT = 0x06
+LEGACY_ACK = b"\x06"
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def serial_ports() -> dict[str, str]:
@@ -111,26 +115,37 @@ def _payload(packet: bytes, module: int) -> bytes | None:
     return packet[5:-1]
 
 
-def read_serial_outputs(port: str, modules: tuple[int, ...]) -> dict[int, dict[int, bool]]:
+def read_serial_outputs(
+    port: str, modules: tuple[int, ...], report_setup_failure: bool = False
+) -> dict[int, dict[int, bool]]:
     """Read configured modules using address 253 and an exclusive serial port."""
     results = {}
+    diagnostics = []
     with serial.Serial(port, BAUD_RATE, timeout=0.05, write_timeout=1, exclusive=True) as adapter:
         for module in modules:
             adapter.reset_input_buffer()
-            adapter.write(_query(module))
+            request = _query(module)
+            adapter.write(request)
             adapter.flush()
             frame_reader = _FrameReader()
             deadline = time.monotonic() + 0.6
+            received = bytearray()
+            received_count = valid_packets = 0
             while time.monotonic() < deadline:
                 byte = adapter.read(1)
-                if not byte or (packet := frame_reader.feed(byte[0])) is None:
+                if not byte:
+                    continue
+                received_count += 1
+                if len(received) < 48:
+                    received.extend(byte)
+                if (packet := frame_reader.feed(byte[0])) is None:
                     continue
                 payload = _payload(packet, module)
                 if payload is None:
                     continue
+                valid_packets += 1
                 if packet[1] & ACK:
-                    tail = packet[-1]
-                    adapter.write(bytes((tail - 1 if tail in SPECIAL else tail,)))
+                    adapter.write(LEGACY_ACK)
                     adapter.flush()
                 if len(payload) % 3:
                     continue
@@ -138,4 +153,12 @@ def read_serial_outputs(port: str, modules: tuple[int, ...]) -> dict[int, dict[i
                     opcode, channel, value = payload[index:index + 3]
                     if opcode == IS_OUT and value in (0, 1):
                         results.setdefault(module, {})[channel] = bool(value)
+            diagnostics.append(
+                f"module={module} TX={request.hex()} RX={received.hex() or '-'} "
+                f"bytes={received_count} valid_frames={valid_packets}"
+            )
+    if report_setup_failure and not results:
+        _LOGGER.warning("USB–RS485 setup did not read relay states: %s", "; ".join(diagnostics))
+    else:
+        _LOGGER.debug("USB–RS485 poll: %s", "; ".join(diagnostics))
     return results

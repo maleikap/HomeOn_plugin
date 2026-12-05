@@ -40,8 +40,7 @@ class PJONSerialTests(unittest.TestCase):
             damaged = response[:-1] + bytes((response[-1] ^ 1,))
             os.write(master, pjon._frame(damaged) + pjon._frame(response))
             self.assertTrue(select.select([master], [], [], 2)[0])
-            tail = response[-1]
-            self.assertEqual(os.read(master, 1), bytes((tail - 1 if tail in pjon.SPECIAL else tail,)))
+            self.assertEqual(os.read(master, 1), b"\x06")
 
         with concurrent.futures.ThreadPoolExecutor() as executor:
             remote = executor.submit(controller)

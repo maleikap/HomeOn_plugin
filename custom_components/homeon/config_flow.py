@@ -146,7 +146,7 @@ class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 try:
                     outputs = await self.hass.async_add_executor_job(
-                        read_serial_outputs, port, modules
+                        read_serial_outputs, port, modules, True
                     )
                 except OSError:
                     errors["base"] = "serial_port_unavailable"
