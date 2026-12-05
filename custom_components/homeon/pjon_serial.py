@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 import time
@@ -12,17 +13,26 @@ from serial.tools import list_ports
 
 CONF_SERIAL_PORT = "serial_port"
 LOCAL_ADDRESS = 253
+LEGACY_REPLY_ADDRESS = 1
 BAUD_RATE = 9600
 START, END, ESCAPE = 0x95, 0xEA, 0xBB
 SPECIAL = {START, END, ESCAPE}
 SENDER = 0x02
 ACK = 0x04
 CRC32 = 0x20
+PACKET_ID = 0x80
 QUERY_STATE = 0x03
 IS_OUT = 0x06
+IS_IN = 0x07
 LEGACY_ACK = b"\x06"
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class ModuleState:
+    outputs: dict[int, bool] = field(default_factory=dict)
+    inputs: dict[int, int] = field(default_factory=dict)
 
 
 def serial_ports() -> dict[str, str]:
@@ -99,25 +109,26 @@ class _FrameReader:
 
 
 def _payload(packet: bytes, module: int) -> bytes | None:
-    if len(packet) < 7 or packet[0] != LOCAL_ADDRESS or packet[2] != len(packet):
+    if len(packet) < 7 or packet[0] not in (LOCAL_ADDRESS, LEGACY_REPLY_ADDRESS) or packet[2] != len(packet):
         return None
     header = packet[1]
-    if header & ~(SENDER | ACK | CRC32) or not header & SENDER:
+    if header & ~(SENDER | ACK | CRC32 | PACKET_ID) or not header & SENDER:
         return None
     if packet[3] != _crc8(packet[:3]) or packet[4] != module:
         return None
+    start = 7 if header & PACKET_ID else 5
     if header & CRC32:
-        if len(packet) < 10 or int.from_bytes(packet[-4:], "big") != crc32(packet[:-4]):
+        if len(packet) <= start + 4 or int.from_bytes(packet[-4:], "big") != crc32(packet[:-4]):
             return None
-        return packet[5:-4]
-    if len(packet) > 15 or packet[-1] != _crc8(packet[:-1]):
+        return packet[start:-4]
+    if len(packet) <= start + 1 or len(packet) > 15 or packet[-1] != _crc8(packet[:-1]):
         return None
-    return packet[5:-1]
+    return packet[start:-1]
 
 
-def read_serial_outputs(
+def read_serial_states(
     port: str, modules: tuple[int, ...], report_setup_failure: bool = False
-) -> dict[int, dict[int, bool]]:
+) -> dict[int, ModuleState]:
     """Read configured modules using address 253 and an exclusive serial port."""
     results = {}
     diagnostics = []
@@ -152,13 +163,15 @@ def read_serial_outputs(
                 for index in range(0, len(payload), 3):
                     opcode, channel, value = payload[index:index + 3]
                     if opcode == IS_OUT and value in (0, 1):
-                        results.setdefault(module, {})[channel] = bool(value)
+                        results.setdefault(module, ModuleState()).outputs[channel] = bool(value)
+                    elif opcode == IS_IN:
+                        results.setdefault(module, ModuleState()).inputs[channel] = value
             diagnostics.append(
                 f"module={module} TX={request.hex()} RX={received.hex() or '-'} "
                 f"bytes={received_count} valid_frames={valid_packets}"
             )
     if report_setup_failure and not results:
-        _LOGGER.warning("USB–RS485 setup did not read relay states: %s", "; ".join(diagnostics))
+        _LOGGER.warning("USB–RS485 setup did not read I/O states: %s", "; ".join(diagnostics))
     else:
         _LOGGER.debug("USB–RS485 poll: %s", "; ".join(diagnostics))
     return results

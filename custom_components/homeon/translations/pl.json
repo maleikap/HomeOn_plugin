@@ -43,7 +43,8 @@
       "invalid_rs485_modules": "Podaj od 1 do 32 adresów od 1 do 254, oddzielonych przecinkami.",
       "no_rs485_outputs": "Serwer nie zwrócił stanu wyjść. Sprawdź adresy modułów i magistralę RS485.",
       "invalid_serial_modules": "Podaj od 1 do 32 adresów od 1 do 254, bez adresu 253.",
-      "serial_port_unavailable": "Port USB jest niedostępny lub zajęty."
+      "serial_port_unavailable": "Port USB jest niedostępny lub zajęty.",
+      "no_serial_states": "Brak rozpoznanych stanów wejść lub wyjść. Szczegóły są w dzienniku Home Assistant."
     },
     "abort": {
       "already_configured": "Ten sterownik HomeOn jest już skonfigurowany.",
