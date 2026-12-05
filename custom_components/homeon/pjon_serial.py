@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
+from threading import Lock
 import time
 from zlib import crc32
 
@@ -24,7 +26,8 @@ PACKET_ID = 0x80
 QUERY_STATE = 0x03
 SET_OUT = 0x04
 IS_OUT = 0x06
-IS_IN = 0x07
+IS_POSITION = 0x07
+IS_BUTTON = 0x08
 LEGACY_ACK = b"\x06"
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,12 +36,12 @@ _LOGGER = logging.getLogger(__name__)
 @dataclass
 class ModuleState:
     outputs: dict[int, bool] = field(default_factory=dict)
-    inputs: dict[int, int] = field(default_factory=dict)
+    positions: dict[int, int] = field(default_factory=dict)
 
     @property
     def blind_channels(self) -> tuple[int, ...]:
         """Identify the three-channel blind modules used on this bus."""
-        if not self.outputs and self.inputs.keys() == {0, 1, 2}:
+        if not self.outputs and self.positions.keys() == {0, 1, 2}:
             return (0, 1, 2)
         return ()
 
@@ -84,16 +87,6 @@ def _request(module: int, payload: bytes) -> bytes:
     header = bytes((module, SENDER | ACK, 6 + len(payload)))
     packet = header + bytes((_crc8(header), LOCAL_ADDRESS)) + payload
     return _frame(packet + bytes((_crc8(packet),)))
-
-
-def send_blind_command(port: str, module: int, channel: int, command: int) -> None:
-    """Send one native blind command and require the PJON link ACK."""
-    with serial.Serial(port, BAUD_RATE, timeout=0.15, write_timeout=1, exclusive=True) as adapter:
-        adapter.reset_input_buffer()
-        adapter.write(_request(module, bytes((SET_OUT, channel, command))))
-        adapter.flush()
-        if adapter.read(1) != LEGACY_ACK:
-            raise TimeoutError("No PJON acknowledgement")
 
 
 class _FrameReader:
@@ -144,61 +137,154 @@ def _payload(packet: bytes, module: int) -> bytes | None:
     return packet[start:-1]
 
 
+class SerialBus:
+    """Share one USB handle and frame parser between polling and event reception."""
+
+    def __init__(self, port: str, modules: tuple[int, ...], on_input=None):
+        self.port = port
+        self.modules = frozenset(modules)
+        self.on_input = on_input
+        self._adapter = None
+        self._closed = False
+        self._lock = Lock()
+        self._reader = _FrameReader()
+        self._last_event_packet: dict[int, tuple[bytes, float]] = {}
+
+    @contextmanager
+    def connection(self):
+        with self._lock:
+            if self._closed:
+                raise OSError("The RS485 bus has been closed")
+            if self._adapter is None:
+                self._adapter = serial.Serial(
+                    self.port, BAUD_RATE, timeout=0.05, write_timeout=1, exclusive=True
+                )
+                self._reader = _FrameReader()
+            try:
+                yield self._adapter
+            except OSError:
+                self._close_adapter()
+                raise
+
+    def _close_adapter(self) -> None:
+        if self._adapter is not None:
+            self._adapter.close()
+            self._adapter = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._close_adapter()
+
+    def feed(self, adapter, byte: int) -> tuple[int, bytes] | None:
+        packet = self._reader.feed(byte)
+        if packet is None or len(packet) < 7 or packet[4] not in self.modules:
+            return None
+        module = packet[4]
+        payload = _payload(packet, module)
+        if payload is None:
+            return None
+        if packet[1] & ACK:
+            adapter.write(LEGACY_ACK)
+        if self.on_input is not None and len(payload) % 3 == 0:
+            previous = self._last_event_packet.get(module)
+            now = time.monotonic()
+            if packet[1] & PACKET_ID and previous and previous[0] == packet and now - previous[1] < 2:
+                return module, payload
+            for index in range(0, len(payload), 3):
+                opcode, channel, value = payload[index:index + 3]
+                if opcode == IS_BUTTON and channel < 6:
+                    if packet[1] & PACKET_ID:
+                        self._last_event_packet[module] = (packet, now)
+                    self.on_input(module, channel, value)
+        return module, payload
+
+    def wait_for_ack(self, adapter) -> bool:
+        deadline = time.monotonic() + 0.15
+        while time.monotonic() < deadline:
+            byte = adapter.read(1)
+            if byte:
+                if byte == LEGACY_ACK and self._reader.packet is None:
+                    return True
+                self.feed(adapter, byte[0])
+        return False
+
+    def listen(self) -> None:
+        with self.connection() as adapter:
+            deadline = time.monotonic() + 0.12
+            while time.monotonic() < deadline:
+                byte = adapter.read(1)
+                if byte:
+                    self.feed(adapter, byte[0])
+
+
+def send_blind_command(port: str, module: int, channel: int, command: int, bus=None) -> None:
+    owned = bus is None
+    bus = bus or SerialBus(port, (module,))
+    try:
+        with bus.connection() as adapter:
+            adapter.write(_request(module, bytes((SET_OUT, channel, command))))
+            if not bus.wait_for_ack(adapter):
+                raise TimeoutError("No PJON acknowledgement")
+    finally:
+        if owned:
+            bus.close()
+
+
 def read_serial_states(
     port: str,
     modules: tuple[int, ...],
     report_setup_failure: bool = False,
     *,
     output_command: tuple[int, bool] | None = None,
+    bus: SerialBus | None = None,
 ) -> dict[int, ModuleState]:
     """Read configured modules using address 253 and an exclusive serial port."""
     if output_command is not None and len(modules) != 1:
         raise ValueError("An output command requires exactly one module")
     results = {}
     diagnostics = []
-    with serial.Serial(port, BAUD_RATE, timeout=0.05, write_timeout=1, exclusive=True) as adapter:
-        for module in modules:
-            adapter.reset_input_buffer()
-            if output_command is not None:
-                channel, enabled = output_command
-                adapter.write(_request(module, bytes((SET_OUT, channel, int(enabled)))))
-                adapter.flush()
-                adapter.read(1)
-            request = _request(module, bytes((QUERY_STATE,)))
-            adapter.write(request)
-            adapter.flush()
-            frame_reader = _FrameReader()
-            deadline = time.monotonic() + 0.6
-            received = bytearray()
-            received_count = valid_packets = 0
-            while time.monotonic() < deadline:
-                byte = adapter.read(1)
-                if not byte:
-                    continue
-                received_count += 1
-                if len(received) < 48:
-                    received.extend(byte)
-                if (packet := frame_reader.feed(byte[0])) is None:
-                    continue
-                payload = _payload(packet, module)
-                if payload is None:
-                    continue
-                valid_packets += 1
-                if packet[1] & ACK:
-                    adapter.write(LEGACY_ACK)
-                    adapter.flush()
-                if len(payload) % 3:
-                    continue
-                for index in range(0, len(payload), 3):
-                    opcode, channel, value = payload[index:index + 3]
-                    if opcode == IS_OUT and value in (0, 1):
-                        results.setdefault(module, ModuleState()).outputs[channel] = bool(value)
-                    elif opcode == IS_IN:
-                        results.setdefault(module, ModuleState()).inputs[channel] = value
-            diagnostics.append(
-                f"module={module} TX={request.hex()} RX={received.hex() or '-'} "
-                f"bytes={received_count} valid_frames={valid_packets}"
-            )
+    owned = bus is None
+    bus = bus or SerialBus(port, modules)
+    try:
+        with bus.connection() as adapter:
+            for module in modules:
+                if output_command is not None:
+                    channel, enabled = output_command
+                    adapter.write(_request(module, bytes((SET_OUT, channel, int(enabled)))))
+                    bus.wait_for_ack(adapter)
+                request = _request(module, bytes((QUERY_STATE,)))
+                adapter.write(request)
+                deadline = time.monotonic() + 0.6
+                received = bytearray()
+                received_count = valid_packets = 0
+                while time.monotonic() < deadline:
+                    byte = adapter.read(1)
+                    if not byte:
+                        continue
+                    received_count += 1
+                    if len(received) < 48:
+                        received.extend(byte)
+                    decoded = bus.feed(adapter, byte[0])
+                    if decoded is None or decoded[0] != module:
+                        continue
+                    valid_packets += 1
+                    payload = decoded[1]
+                    if len(payload) % 3:
+                        continue
+                    for index in range(0, len(payload), 3):
+                        opcode, channel, value = payload[index:index + 3]
+                        if opcode == IS_OUT and value in (0, 1):
+                            results.setdefault(module, ModuleState()).outputs[channel] = bool(value)
+                        elif opcode == IS_POSITION and value <= 100:
+                            results.setdefault(module, ModuleState()).positions[channel] = value
+                diagnostics.append(
+                    f"module={module} TX={request.hex()} RX={received.hex() or '-'} "
+                    f"bytes={received_count} valid_frames={valid_packets}"
+                )
+    finally:
+        if owned:
+            bus.close()
     if report_setup_failure and not results:
         _LOGGER.warning("USB–RS485 setup did not read I/O states: %s", "; ".join(diagnostics))
     else:

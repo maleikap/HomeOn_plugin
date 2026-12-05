@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from . import HomeOnConfigEntry
 from .const import DOMAIN
 from .entity import HomeOnEntity
-from .rs485_sensor import HomeOnRS485Coordinator, HomeOnRS485Module
+from .rs485_sensor import INPUT_EVENT, HomeOnRS485Coordinator, HomeOnRS485Module
 
 
 async def async_setup_entry(
@@ -122,8 +122,8 @@ def _setup_rs485_inputs(entry, coordinator, async_add_entities) -> None:
     @callback
     def add_inputs() -> None:
         entities = []
-        for module, state in (coordinator.data or {}).items():
-            for channel in sorted(state.inputs):
+        for module in coordinator.data or {}:
+            for channel in range(6):
                 key = (module, channel)
                 if key not in added:
                     added.add(key)
@@ -136,7 +136,7 @@ def _setup_rs485_inputs(entry, coordinator, async_add_entities) -> None:
 
 
 class HomeOnRS485Input(CoordinatorEntity, SensorEntity):
-    """Expose the reported channel value, including non-binary data."""
+    """Expose the last physical button event on this channel."""
 
     _attr_has_entity_name = True
 
@@ -149,11 +149,24 @@ class HomeOnRS485Input(CoordinatorEntity, SensorEntity):
         self._attr_name = f"Wejście {channel + 1}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, address)})
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.bus.async_listen(INPUT_EVENT, self._input_reported))
+
+    @callback
+    def _input_reported(self, event) -> None:
+        data = event.data
+        if (
+            data["endpoint"] == self.coordinator.endpoint
+            and data["module"] == self._module
+            and data["channel"] == self._channel + 1
+        ):
+            self.async_write_ha_state()
+
     @property
     def native_value(self) -> int | None:
-        state = (self.coordinator.data or {}).get(self._module)
-        return state.inputs.get(self._channel) if state is not None else None
+        return self.coordinator.input_values.get((self._module, self._channel))
 
     @property
     def available(self) -> bool:
-        return super().available and self.native_value is not None
+        return super().available and self._module in (self.coordinator.data or {})

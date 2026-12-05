@@ -106,8 +106,8 @@ sterowników. Dodaj **HomeOn Automation → Lokalny konwerter USB–RS485**,
 wybierz port (najlepiej `/dev/serial/by-id/…`) i wpisz adresy modułów.
 Home Assistant zajmuje adres **PJON 253**, więc nie wpisuj go na liście modułów.
 Port pracuje z parametrami **9600, 8N1**. Tryb lokalny wymaga wolnego portu
-i odczytuje stany wejść oraz wyjść. Czujnik lokalnego modułu pokazuje liczbę
-odczytanych kanałów, a atrybuty `inputs` i `outputs` przechowują ich stany.
+i odczytuje dane sterowników. Atrybuty `outputs`, `positions` i `inputs`
+zawierają odpowiednio stany wyjść, pozycje rolet i ostatnie zdarzenia wejść.
 Obsługiwane są również odpowiedzi kierowane na adres 1 przez starsze sterowniki,
 z identyfikatorem pakietu PJON.
 
@@ -124,8 +124,16 @@ Po zmianie stanu integracja odpytuje moduł i aktualizuje przełącznik na
 podstawie odpowiedzi. Moduły, które zgłaszają wyłącznie wejścia, nie mają
 przełączników.
 
-W trybie lokalnym moduł, który zgłasza dokładnie wejścia 0, 1 i 2 bez
+W trybie lokalnym moduł, który zgłasza dokładnie kanały pozycji 0, 1 i 2 bez
 wyjść przekaźnikowych, jest traktowany jako sterownik trzech rolet.
 Encje **Roleta 1–3** udostępniają polecenia otwarcia, zamknięcia i stop.
-Potwierdzenie PJON oznacza odebranie polecenia przez moduł. Ten tryb nie
-udostępnia procentowej pozycji rolety.
+Potwierdzenie PJON oznacza odebranie polecenia przez moduł.
+
+W trybie USB pozycja rolety pochodzi z ramki 0x07 i używa tej samej
+skali co tryb WebSocket (0% zamknięta, 100% otwarta). Port pozostaje
+otwarty, aby odbierać również zdarzenia fizycznych przycisków (ramki 0x08).
+Każdy odpowiadający moduł ma sześć sensorów wejść z ostatnim kodem
+zdarzenia. Przed pierwszym zdarzeniem stan wejścia jest nieznany.
+Do automatyzacji reagujących na kolejne naciśnięcia, również z identycznym
+kodem, użyj zdarzenia `homeon_rs485_input` z polami `module`, `channel`
+(numer od 1) i `value` (kod z firmware).

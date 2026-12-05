@@ -17,7 +17,7 @@ sys.modules[SPEC.name] = pjon
 SPEC.loader.exec_module(pjon)
 
 
-def legacy_input_reply(module):
+def legacy_position_reply(module):
     header = bytes((1, 0xA6, 14))
     body = header + bytes((pjon._crc8(header), module, 0x12, 0x34, 7, 17, 1))
     return body + crc32(body).to_bytes(4, "big")
@@ -46,7 +46,7 @@ class PJONSerialTests(unittest.TestCase):
             response = header + bytes((pjon._crc8(header), 6, 6, 0x95, 1, 6, 0, 0))
             response += crc32(response).to_bytes(4, "big")
             damaged = response[:-1] + bytes((response[-1] ^ 1,))
-            legacy_reply = pjon._frame(legacy_input_reply(6))
+            legacy_reply = pjon._frame(legacy_position_reply(6))
             os.write(master, pjon._frame(damaged) + pjon._frame(response) + legacy_reply)
             self.assertTrue(select.select([master], [], [], 2)[0])
             for _ in range(2):
@@ -57,10 +57,10 @@ class PJONSerialTests(unittest.TestCase):
             remote = executor.submit(controller)
             outputs = pjon.read_serial_states(os.ttyname(slave), (6,))
             remote.result(timeout=3)
-        self.assertEqual(outputs, {6: pjon.ModuleState(outputs={0x95: True, 0: False}, inputs={17: 1})})
+        self.assertEqual(outputs, {6: pjon.ModuleState(outputs={0x95: True, 0: False}, positions={17: 1})})
 
     def test_reply_with_legacy_destination_and_packet_id(self):
-        raw = legacy_input_reply(6)
+        raw = legacy_position_reply(6)
         self.assertEqual(pjon._payload(raw, 6), bytes((7, 17, 1)))
         self.assertIsNone(pjon._payload(raw, 8))
 
@@ -99,10 +99,10 @@ class PJONSerialTests(unittest.TestCase):
             remote.result(timeout=3)
         self.assertEqual(states[6].outputs, {2: True})
 
-    def test_blind_channels_require_exact_input_pattern(self):
-        self.assertEqual(pjon.ModuleState(inputs={0: 0, 1: 0, 2: 0}).blind_channels, (0, 1, 2))
+    def test_blind_channels_require_exact_position_pattern(self):
+        self.assertEqual(pjon.ModuleState(positions={0: 0, 1: 0, 2: 0}).blind_channels, (0, 1, 2))
         self.assertEqual(pjon.ModuleState(outputs={0: False, 1: False, 2: False}).blind_channels, ())
-        self.assertEqual(pjon.ModuleState(inputs={0: 0, 2: 0, 3: 0}).blind_channels, ())
+        self.assertEqual(pjon.ModuleState(positions={0: 0, 2: 0, 3: 0}).blind_channels, ())
 
     def test_blind_commands_use_native_values(self):
         master, slave = pty.openpty()
@@ -128,3 +128,19 @@ class PJONSerialTests(unittest.TestCase):
             for direction in (2, 4, 3):
                 pjon.send_blind_command(os.ttyname(slave), 5, 2, direction)
             remote.result(timeout=3)
+
+    def test_idle_listener_reports_buttons_and_acks_retransmission(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        events = []
+        bus = pjon.SerialBus(os.ttyname(slave), (6,), lambda *event: events.append(event))
+        self.addCleanup(bus.close)
+        header = bytes((1, 0xA6, 14))
+        payload = header + bytes((pjon._crc8(header), 6, 0x12, 0x34, 8, 5, 1))
+        frame = pjon._frame(payload + crc32(payload).to_bytes(4, "big"))
+        with bus.connection():
+            os.write(master, frame + frame)
+        bus.listen()
+        self.assertEqual(os.read(master, 2), b"\x06\x06")
+        self.assertEqual(events, [(6, 5, 1)])
