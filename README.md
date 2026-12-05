@@ -109,5 +109,7 @@ Port pracuje z parametrami **9600, 8N1**. Tryb lokalny wymaga wolnego portu
 i odpytuje wyłącznie stany przekaźników.
 
 Tryb lokalny implementuje krótki format ramek PJON ThroughSerial i
-potwierdzenie oparte na ostatnim bajcie pakietu. Zgodność z konkretną wersją
-oprogramowania sterowników wymaga sprawdzenia na magistrali.
+potwierdzenie bajtem `0x06`, zgodnie z analizowanym firmware ATmega1284. Zgodność z konkretną wersją
+oprogramowania sterowników wymaga sprawdzenia na magistrali. Gdy konfiguracja
+nie odbierze stanów, dziennik Home Assistant pokaże liczbę odebranych bajtów,
+poprawnych ramek i próbkę danych RX dla każdego adresu.
