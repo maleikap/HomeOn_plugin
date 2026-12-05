@@ -182,6 +182,11 @@ class HomeOnRS485Cover(CoordinatorEntity, CoverEntity):
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, address)})
 
     @property
+    def is_closed(self) -> bool | None:
+        """The local RS485 module does not report a closed position."""
+        return None
+
+    @property
     def available(self) -> bool:
         state = (self.coordinator.data or {}).get(self._module)
         return super().available and state is not None and self._channel in state.blind_channels
