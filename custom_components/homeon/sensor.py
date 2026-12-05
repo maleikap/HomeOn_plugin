@@ -7,9 +7,12 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import HomeOnConfigEntry
+from .const import DOMAIN
 from .entity import HomeOnEntity
 from .rs485_sensor import HomeOnRS485Coordinator, HomeOnRS485Module
 
@@ -23,6 +26,8 @@ async def async_setup_entry(
     api = config_entry.runtime_data
     if isinstance(api, HomeOnRS485Coordinator):
         async_add_entities(HomeOnRS485Module(api, module) for module in api.modules)
+        if api.serial_port:
+            _setup_rs485_inputs(config_entry, api, async_add_entities)
         return
 
     @callback
@@ -109,3 +114,46 @@ class HomeOnCounter(HomeOnEntity, SensorEntity):
     def _is_counter(self, value: Any, **kwargs: Any) -> None:
         self._attr_native_value = value if isinstance(value, (int, float)) else None
         self._write_state()
+
+
+def _setup_rs485_inputs(entry, coordinator, async_add_entities) -> None:
+    added: set[tuple[int, int]] = set()
+
+    @callback
+    def add_inputs() -> None:
+        entities = []
+        for module, state in (coordinator.data or {}).items():
+            for channel in sorted(state.inputs):
+                key = (module, channel)
+                if key not in added:
+                    added.add(key)
+                    entities.append(HomeOnRS485Input(coordinator, module, channel))
+        if entities:
+            async_add_entities(entities)
+
+    entry.async_on_unload(coordinator.async_add_listener(add_inputs))
+    add_inputs()
+
+
+class HomeOnRS485Input(CoordinatorEntity, SensorEntity):
+    """Expose the reported channel value, including non-binary data."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, module: int, channel: int) -> None:
+        super().__init__(coordinator)
+        self._module = module
+        self._channel = channel
+        address = f"rs485:{coordinator.endpoint}:{module}"
+        self._attr_unique_id = f"{address}:input:{channel}"
+        self._attr_name = f"Wejście {channel + 1}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, address)})
+
+    @property
+    def native_value(self) -> int | None:
+        state = (self.coordinator.data or {}).get(self._module)
+        return state.inputs.get(self._channel) if state is not None else None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
