@@ -63,3 +63,38 @@ class PJONSerialTests(unittest.TestCase):
         raw = legacy_input_reply(6)
         self.assertEqual(pjon._payload(raw, 6), bytes((7, 17, 1)))
         self.assertIsNone(pjon._payload(raw, 8))
+
+    def test_set_output_sends_explicit_value_and_queries_state(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+
+        def read_packet():
+            parser = pjon._FrameReader()
+            while select.select([master], [], [], 2)[0]:
+                packet = parser.feed(os.read(master, 1)[0])
+                if packet is not None:
+                    return packet
+            self.fail("No PJON packet on the serial port")
+
+        def controller():
+            command = read_packet()
+            self.assertEqual(command[:3], bytes((6, 6, 9)))
+            self.assertEqual(command[4:-1], bytes((253, 4, 2, 1)))
+            self.assertEqual(pjon._crc8(command), 0)
+            os.write(master, b"\x06")
+            query = read_packet()
+            self.assertEqual(query[4:-1], bytes((253, 3)))
+            header = bytes((253, 6, 9))
+            response = header + bytes((pjon._crc8(header), 6, 6, 2, 1))
+            os.write(master, pjon._frame(response + bytes((pjon._crc8(response),))))
+            self.assertTrue(select.select([master], [], [], 2)[0])
+            self.assertEqual(os.read(master, 1), b"\x06")
+
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            remote = executor.submit(controller)
+            states = pjon.read_serial_states(
+                os.ttyname(slave), (6,), output_command=(2, True)
+            )
+            remote.result(timeout=3)
+        self.assertEqual(states[6].outputs, {2: True})
