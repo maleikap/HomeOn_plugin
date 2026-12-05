@@ -3,20 +3,51 @@
   "config": {
     "step": {
       "user": {
+        "title": "Choose a HomeOn connection",
+        "menu_options": {
+          "websocket": "WebSocket server",
+          "rs485": "USB–RS485 via HomeOn Server",
+          "rs485_usb": "Local USB–RS485 adapter"
+        }
+      },
+      "websocket": {
         "title": "Connect to HomeOn",
         "description": "Enter the network address of the HomeOn WebSocket server.",
         "data": {
           "host": "Host or IP address",
           "port": "WebSocket port"
         }
+      },
+      "rs485": {
+        "title": "Connect to HomeOn Server",
+        "description": "HomeOn Server must be running in --direct mode with the USB–RS485 adapter.",
+        "data": {
+          "host": "Host or IP address",
+          "port": "TCP port",
+          "rs485_modules": "Module addresses, e.g. 6, 8, 9"
+        }
+      },
+      "rs485_usb": {
+        "title": "Select a USB–RS485 adapter",
+        "description": "Home Assistant uses PJON address 253 and 9600 baud, 8N1.",
+        "data": {
+          "serial_port": "USB adapter",
+          "rs485_modules": "Module addresses, e.g. 6, 8, 9"
+        }
       }
     },
     "error": {
       "cannot_connect": "Unable to connect to the HomeOn controller.",
-      "unknown": "Unexpected error. Check the Home Assistant log."
+      "unknown": "Unexpected error. Check the Home Assistant log.",
+      "invalid_host": "Enter the server address.",
+      "invalid_rs485_modules": "Enter 1 to 32 addresses from 1 to 254, separated by commas.",
+      "no_rs485_outputs": "The server returned no output states. Check the module addresses and RS485 bus.",
+      "invalid_serial_modules": "Enter 1 to 32 addresses from 1 to 254, excluding 253.",
+      "serial_port_unavailable": "The USB port is unavailable or in use."
     },
     "abort": {
-      "already_configured": "This HomeOn controller is already configured."
+      "already_configured": "This HomeOn controller is already configured.",
+      "no_serial_ports": "Home Assistant cannot see any USB serial ports."
     }
   }
 }

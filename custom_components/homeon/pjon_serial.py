@@ -1,0 +1,141 @@
+"""Read HomeOn relay states over a local PJON ThroughSerial bus."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import time
+from zlib import crc32
+
+import serial
+from serial.tools import list_ports
+
+CONF_SERIAL_PORT = "serial_port"
+LOCAL_ADDRESS = 253
+BAUD_RATE = 9600
+START, END, ESCAPE = 0x95, 0xEA, 0xBB
+SPECIAL = {START, END, ESCAPE}
+SENDER = 0x02
+ACK = 0x04
+CRC32 = 0x20
+QUERY_STATE = 0x03
+IS_OUT = 0x06
+
+
+def serial_ports() -> dict[str, str]:
+    """List local USB serial ports, preferring stable names."""
+    aliases = {
+        str(path.resolve()): str(path)
+        for path in sorted(Path("/dev/serial/by-id").glob("*"))
+        if path.exists()
+    }
+    ports = {path: path for path in aliases.values()}
+    for port in list_ports.comports():
+        if port.vid is not None and port.device not in aliases:
+            ports[port.device] = f"{port.device} ({port.description})"
+    return ports
+
+
+def _crc8(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            low_bit = crc & 1
+            crc >>= 1
+            if low_bit:
+                crc ^= 0x97
+    return crc
+
+
+def _frame(packet: bytes) -> bytes:
+    frame = bytearray([START])
+    for byte in packet:
+        if byte in SPECIAL:
+            frame.extend((ESCAPE, byte ^ ESCAPE))
+        else:
+            frame.append(byte)
+    frame.append(END)
+    return bytes(frame)
+
+
+def _query(module: int) -> bytes:
+    header = bytes((module, SENDER | ACK, 7))
+    packet = header + bytes((_crc8(header), LOCAL_ADDRESS, QUERY_STATE))
+    return _frame(packet + bytes((_crc8(packet),)))
+
+
+class _FrameReader:
+    def __init__(self) -> None:
+        self.packet: bytearray | None = None
+        self.escaped = False
+
+    def feed(self, byte: int) -> bytes | None:
+        if byte == START:
+            self.packet = bytearray()
+            self.escaped = False
+        elif self.packet is None:
+            return None
+        elif self.escaped:
+            self.escaped = False
+            if byte ^ ESCAPE not in SPECIAL:
+                self.packet = None
+            else:
+                self.packet.append(byte ^ ESCAPE)
+        elif byte == ESCAPE:
+            self.escaped = True
+        elif byte == END:
+            packet = bytes(self.packet)
+            self.packet = None
+            return packet
+        else:
+            self.packet.append(byte)
+        if self.packet is not None and len(self.packet) > 255:
+            self.packet = None
+        return None
+
+
+def _payload(packet: bytes, module: int) -> bytes | None:
+    if len(packet) < 7 or packet[0] != LOCAL_ADDRESS or packet[2] != len(packet):
+        return None
+    header = packet[1]
+    if header & ~(SENDER | ACK | CRC32) or not header & SENDER:
+        return None
+    if packet[3] != _crc8(packet[:3]) or packet[4] != module:
+        return None
+    if header & CRC32:
+        if len(packet) < 10 or int.from_bytes(packet[-4:], "big") != crc32(packet[:-4]):
+            return None
+        return packet[5:-4]
+    if len(packet) > 15 or packet[-1] != _crc8(packet[:-1]):
+        return None
+    return packet[5:-1]
+
+
+def read_serial_outputs(port: str, modules: tuple[int, ...]) -> dict[int, dict[int, bool]]:
+    """Read configured modules using address 253 and an exclusive serial port."""
+    results = {}
+    with serial.Serial(port, BAUD_RATE, timeout=0.05, write_timeout=1, exclusive=True) as adapter:
+        for module in modules:
+            adapter.reset_input_buffer()
+            adapter.write(_query(module))
+            adapter.flush()
+            frame_reader = _FrameReader()
+            deadline = time.monotonic() + 0.6
+            while time.monotonic() < deadline:
+                byte = adapter.read(1)
+                if not byte or (packet := frame_reader.feed(byte[0])) is None:
+                    continue
+                payload = _payload(packet, module)
+                if payload is None:
+                    continue
+                if packet[1] & ACK:
+                    tail = packet[-1]
+                    adapter.write(bytes((tail - 1 if tail in SPECIAL else tail,)))
+                    adapter.flush()
+                if len(payload) % 3:
+                    continue
+                for index in range(0, len(payload), 3):
+                    opcode, channel, value = payload[index:index + 3]
+                    if opcode == IS_OUT and value in (0, 1):
+                        results.setdefault(module, {})[channel] = bool(value)
+    return results

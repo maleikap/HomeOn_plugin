@@ -11,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import HomeOnConfigEntry
 from .entity import HomeOnEntity
+from .rs485_sensor import HomeOnRS485Coordinator, HomeOnRS485Module
 
 
 async def async_setup_entry(
@@ -20,6 +21,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up HomeOn sensors."""
     api = config_entry.runtime_data
+    if isinstance(api, HomeOnRS485Coordinator):
+        async_add_entities(HomeOnRS485Module(api, module) for module in api.modules)
+        return
 
     @callback
     def add_temperature(
