@@ -13,12 +13,26 @@ from .api import HomeOnAPI, HomeOnConnectionError
 from .const import CONF_HOST, CONF_PORT, DEFAULT_HOST, DEFAULT_PORT, DOMAIN
 
 
+from .rs485 import (
+    CONF_RS485_MODULES,
+    DEFAULT_RS485_PORT,
+    async_read_outputs,
+    parse_modules,
+)
+
+
 class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for HomeOn."""
 
     VERSION = 1
 
-    async def async_step_user(
+    async def async_step_user(self, user_input=None) -> FlowResult:
+        """Choose the HomeOn transport."""
+        return self.async_show_menu(
+            step_id="user", menu_options=["websocket", "rs485"]
+        )
+
+    async def async_step_websocket(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Handle the initial setup step."""
@@ -57,5 +71,53 @@ class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(
-            step_id="user", data_schema=schema, errors=errors
+            step_id="websocket", data_schema=schema, errors=errors
         )
+
+    async def async_step_rs485(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure the HomeOn Server TCP gateway for USB–RS485."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            port = user_input[CONF_PORT]
+            try:
+                modules = parse_modules(user_input[CONF_RS485_MODULES])
+            except ValueError:
+                modules = ()
+            if not modules:
+                errors[CONF_RS485_MODULES] = "invalid_rs485_modules"
+            if not host:
+                errors[CONF_HOST] = "invalid_host"
+
+            if not errors:
+                await self.async_set_unique_id(f"rs485:{host.lower()}:{port}")
+                self._abort_if_unique_id_configured()
+                try:
+                    outputs = await async_read_outputs(host, port, modules)
+                except (OSError, ValueError, TimeoutError):
+                    errors["base"] = "cannot_connect"
+                else:
+                    if outputs:
+                        return self.async_create_entry(
+                            title=f"HomeOn RS485 ({host})",
+                            data={
+                                CONF_HOST: host,
+                                CONF_PORT: port,
+                                CONF_RS485_MODULES: list(modules),
+                            },
+                        )
+                    errors["base"] = "no_rs485_outputs"
+
+        values = user_input or {}
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST, default=values.get(CONF_HOST, DEFAULT_HOST)): str,
+                vol.Required(
+                    CONF_PORT, default=values.get(CONF_PORT, DEFAULT_RS485_PORT)
+                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+                vol.Required(CONF_RS485_MODULES, default=values.get(CONF_RS485_MODULES, "")): str,
+            }
+        )
+        return self.async_show_form(step_id="rs485", data_schema=schema, errors=errors)

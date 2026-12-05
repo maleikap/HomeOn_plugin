@@ -3,17 +3,36 @@
   "config": {
     "step": {
       "user": {
+        "title": "Wybierz połączenie z HomeOn",
+        "menu_options": {
+          "websocket": "Serwer WebSocket",
+          "rs485": "USB–RS485 przez HomeOn Server"
+        }
+      },
+      "websocket": {
         "title": "Połączenie z HomeOn",
         "description": "Wprowadź adres sieciowy serwera WebSocket HomeOn.",
         "data": {
           "host": "Nazwa hosta lub adres IP",
           "port": "Port WebSocket"
         }
+      },
+      "rs485": {
+        "title": "Połącz z HomeOn Server",
+        "description": "HomeOn Server musi działać w trybie --direct z konwerterem USB–RS485.",
+        "data": {
+          "host": "Adres IP lub nazwa hosta",
+          "port": "Port TCP",
+          "rs485_modules": "Adresy modułów, np. 6, 8, 9"
+        }
       }
     },
     "error": {
       "cannot_connect": "Nie można połączyć się ze sterownikiem HomeOn.",
-      "unknown": "Wystąpił nieoczekiwany błąd. Sprawdź dziennik Home Assistant."
+      "unknown": "Wystąpił nieoczekiwany błąd. Sprawdź dziennik Home Assistant.",
+      "invalid_host": "Podaj adres serwera.",
+      "invalid_rs485_modules": "Podaj od 1 do 32 adresów od 1 do 254, oddzielonych przecinkami.",
+      "no_rs485_outputs": "Serwer nie zwrócił stanu wyjść. Sprawdź adresy modułów i magistralę RS485."
     },
     "abort": {
       "already_configured": "Ten sterownik HomeOn jest już skonfigurowany."

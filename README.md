@@ -79,3 +79,22 @@ The integration keeps the original HomeOn JSON commands and notifications:
 - `is_counter`
 
 The controller is currently queried using device address `1`, matching the original integration.
+
+## USB–RS485 (PJON)
+
+Na komputerze z konwerterem uruchom HomeOn Server 1.1.0 z opcją `--direct`.
+Jeśli działa już jako usługa z tym konwerterem, użyj tej usługi.
+
+```bash
+./homeon_server-arm6 --serial-port /dev/serial/by-id/TWOJ_KONWERTER --tcp-port=9080 --direct
+```
+
+W Home Assistant dodaj **HomeOn Automation** i wybierz **USB–RS485 przez
+HomeOn Server**. Podaj adres Raspberry Pi, port TCP `9080` i adresy modułów,
+np. `6, 8, 9`. Port udostępniaj w zaufanej sieci lokalnej.
+
+Każdy moduł ma sensor, którego stanem jest liczba aktywnych wyjść w odebranej
+odpowiedzi. Atrybut `outputs` zawiera stany portów według ich numerów, np.
+`{"0": true, "1": false}`. Integracja ponawia odczyt co około 30 sekund.
+Gdy moduł przestanie odpowiadać, jego sensor będzie niedostępny.
+Ten tryb wysyła wyłącznie żądanie odczytu `query_state`.
