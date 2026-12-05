@@ -43,7 +43,8 @@
       "invalid_rs485_modules": "Enter 1 to 32 addresses from 1 to 254, separated by commas.",
       "no_rs485_outputs": "The server returned no output states. Check the module addresses and RS485 bus.",
       "invalid_serial_modules": "Enter 1 to 32 addresses from 1 to 254, excluding 253.",
-      "serial_port_unavailable": "The USB port is unavailable or in use."
+      "serial_port_unavailable": "The USB port is unavailable or in use.",
+      "no_serial_states": "No input or output states were recognized. See the Home Assistant log."
     },
     "abort": {
       "already_configured": "This HomeOn controller is already configured.",

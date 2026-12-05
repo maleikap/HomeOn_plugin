@@ -106,7 +106,10 @@ sterowników. Dodaj **HomeOn Automation → Lokalny konwerter USB–RS485**,
 wybierz port (najlepiej `/dev/serial/by-id/…`) i wpisz adresy modułów.
 Home Assistant zajmuje adres **PJON 253**, więc nie wpisuj go na liście modułów.
 Port pracuje z parametrami **9600, 8N1**. Tryb lokalny wymaga wolnego portu
-i odpytuje wyłącznie stany przekaźników.
+i odczytuje stany wejść oraz wyjść. Czujnik lokalnego modułu pokazuje liczbę
+odczytanych kanałów, a atrybuty `inputs` i `outputs` przechowują ich stany.
+Obsługiwane są również odpowiedzi kierowane na adres 1 przez starsze sterowniki,
+z identyfikatorem pakietu PJON.
 
 Tryb lokalny implementuje krótki format ramek PJON ThroughSerial i
 potwierdzenie bajtem `0x06`, zgodnie z analizowanym firmware ATmega1284. Zgodność z konkretną wersją

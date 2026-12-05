@@ -11,7 +11,7 @@ from homeassistant.data_entry_flow import FlowResult
 
 from .api import HomeOnAPI, HomeOnConnectionError
 from .const import CONF_HOST, CONF_PORT, DEFAULT_HOST, DEFAULT_PORT, DOMAIN
-from .pjon_serial import CONF_SERIAL_PORT, LOCAL_ADDRESS, read_serial_outputs, serial_ports
+from .pjon_serial import CONF_SERIAL_PORT, LOCAL_ADDRESS, read_serial_states, serial_ports
 from .rs485 import (
     CONF_RS485_MODULES,
     DEFAULT_RS485_PORT,
@@ -146,7 +146,7 @@ class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 try:
                     outputs = await self.hass.async_add_executor_job(
-                        read_serial_outputs, port, modules, True
+                        read_serial_states, port, modules, True
                     )
                 except OSError:
                     errors["base"] = "serial_port_unavailable"
@@ -156,7 +156,7 @@ class HomeOnConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             title="HomeOn USB–RS485",
                             data={CONF_SERIAL_PORT: port, CONF_RS485_MODULES: list(modules)},
                         )
-                    errors["base"] = "no_rs485_outputs"
+                    errors["base"] = "no_serial_states"
 
         schema = vol.Schema(
             {

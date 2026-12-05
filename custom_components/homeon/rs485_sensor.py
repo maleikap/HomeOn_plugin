@@ -12,13 +12,13 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .const import CONF_HOST, CONF_PORT, DOMAIN
-from .pjon_serial import CONF_SERIAL_PORT, read_serial_outputs
+from .pjon_serial import CONF_SERIAL_PORT, ModuleState, read_serial_states
 from .rs485 import CONF_RS485_MODULES, async_read_outputs
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, dict[int, bool]]]):
+class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
     """Poll HomeOn Server independently of the WebSocket client."""
 
     def __init__(self, hass, entry):
@@ -38,13 +38,14 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, dict[int, bool]]]):
         )
         self.modules = tuple(entry.data[CONF_RS485_MODULES])
 
-    async def _async_update_data(self) -> dict[int, dict[int, bool]]:
+    async def _async_update_data(self) -> dict[int, ModuleState]:
         try:
             if self.serial_port:
                 return await self.hass.async_add_executor_job(
-                    read_serial_outputs, self.serial_port, self.modules
+                    read_serial_states, self.serial_port, self.modules
                 )
-            return await async_read_outputs(self.host, self.port, self.modules)
+            outputs = await async_read_outputs(self.host, self.port, self.modules)
+            return {module: ModuleState(outputs=ports) for module, ports in outputs.items()}
         except (OSError, ValueError, TimeoutError) as err:
             raise UpdateFailed(f"HomeOn RS485 {self.endpoint}: {err}") from err
 
@@ -54,7 +55,9 @@ class HomeOnRS485Module(CoordinatorEntity, SensorEntity):
 
     _attr_icon = "mdi:electric-switch"
     _attr_has_entity_name = True
-    _attr_name = "Relay outputs"
+    @property
+    def name(self) -> str:
+        return "I/O states" if self.coordinator.serial_port else "Relay outputs"
 
     def __init__(self, coordinator, module):
         super().__init__(coordinator)
@@ -76,13 +79,17 @@ class HomeOnRS485Module(CoordinatorEntity, SensorEntity):
     def native_value(self) -> int | None:
         if not self.available:
             return None
-        return sum(self.coordinator.data[self._module].values())
+        state = self.coordinator.data[self._module]
+        if self.coordinator.serial_port:
+            return len(state.outputs) + len(state.inputs)
+        return sum(state.outputs.values())
 
     @property
     def extra_state_attributes(self) -> dict:
         if not self.available:
             return {}
-        return {"outputs": {
-            str(port): value
-            for port, value in sorted(self.coordinator.data[self._module].items())
-        }}
+        state = self.coordinator.data[self._module]
+        attributes = {"outputs": {str(port): value for port, value in sorted(state.outputs.items())}}
+        if self.coordinator.serial_port:
+            attributes["inputs"] = {str(port): value for port, value in sorted(state.inputs.items())}
+        return attributes
