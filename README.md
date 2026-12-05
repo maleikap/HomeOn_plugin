@@ -123,3 +123,9 @@ Po odebraniu stanu wyjścia tryb lokalny tworzy dla niego przełącznik
 Po zmianie stanu integracja odpytuje moduł i aktualizuje przełącznik na
 podstawie odpowiedzi. Moduły, które zgłaszają wyłącznie wejścia, nie mają
 przełączników.
+
+W trybie lokalnym moduł, który zgłasza dokładnie wejścia 0, 1 i 2 bez
+wyjść przekaźnikowych, jest traktowany jako sterownik trzech rolet.
+Encje **Roleta 1–3** udostępniają polecenia otwarcia, zamknięcia i stop.
+Potwierdzenie PJON oznacza odebranie polecenia przez moduł. Ten tryb nie
+udostępnia procentowej pozycji rolety.

@@ -98,3 +98,33 @@ class PJONSerialTests(unittest.TestCase):
             )
             remote.result(timeout=3)
         self.assertEqual(states[6].outputs, {2: True})
+
+    def test_blind_channels_require_exact_input_pattern(self):
+        self.assertEqual(pjon.ModuleState(inputs={0: 0, 1: 0, 2: 0}).blind_channels, (0, 1, 2))
+        self.assertEqual(pjon.ModuleState(outputs={0: False, 1: False, 2: False}).blind_channels, ())
+        self.assertEqual(pjon.ModuleState(inputs={0: 0, 2: 0, 3: 0}).blind_channels, ())
+
+    def test_blind_commands_use_native_values(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+
+        def controller():
+            for direction in (2, 4, 3):
+                parser = pjon._FrameReader()
+                while select.select([master], [], [], 2)[0]:
+                    packet = parser.feed(os.read(master, 1)[0])
+                    if packet is not None:
+                        break
+                else:
+                    self.fail("No PJON blind command")
+                self.assertEqual(packet[0], 5)
+                self.assertEqual(packet[4:-1], bytes((253, 4, 2, direction)))
+                self.assertEqual(pjon._crc8(packet), 0)
+                os.write(master, b"\x06")
+
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            remote = executor.submit(controller)
+            for direction in (2, 4, 3):
+                pjon.send_blind_command(os.ttyname(slave), 5, 2, direction)
+            remote.result(timeout=3)

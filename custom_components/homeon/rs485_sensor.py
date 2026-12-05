@@ -14,8 +14,8 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
-from .const import CONF_HOST, CONF_PORT, DOMAIN
-from .pjon_serial import CONF_SERIAL_PORT, ModuleState, read_serial_states
+from .const import CONF_HOST, CONF_PORT, DOMAIN, OutputValue
+from .pjon_serial import CONF_SERIAL_PORT, ModuleState, read_serial_states, send_blind_command
 from .rs485 import CONF_RS485_MODULES, async_read_outputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -86,6 +86,25 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
                 raise HomeAssistantError(
                     f"RS485 module {module} did not confirm the requested state of output {channel}"
                 )
+
+
+    async def async_move_blind(self, module: int, channel: int, command: int) -> None:
+        """Use the blind firmware's native up, down and stop commands."""
+        if command not in (OutputValue.UP, OutputValue.DOWN, OutputValue.STOP):
+            raise HomeAssistantError("Invalid RS485 blind command")
+        async with self._serial_lock:
+            state = (self.data or {}).get(module)
+            if (
+                not self.serial_port or not self.last_update_success
+                or state is None or channel not in state.blind_channels
+            ):
+                raise HomeAssistantError("The RS485 blind is unavailable")
+            try:
+                await self.hass.async_add_executor_job(
+                    send_blind_command, self.serial_port, module, channel, command
+                )
+            except (OSError, ValueError, TimeoutError) as err:
+                raise HomeAssistantError(f"Unable to confirm delivery of RS485 blind command: {err}") from err
 
 
 class HomeOnRS485Module(CoordinatorEntity, SensorEntity):

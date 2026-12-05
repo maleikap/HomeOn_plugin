@@ -14,7 +14,7 @@ from .rs485_sensor import HomeOnRS485Coordinator
 PLATFORMS: list[Platform] = [Platform.LIGHT, Platform.COVER, Platform.SENSOR]
 
 def _rs485_platforms(coordinator: HomeOnRS485Coordinator) -> list[Platform]:
-    return [Platform.SENSOR, Platform.SWITCH] if coordinator.serial_port else [Platform.SENSOR]
+    return [Platform.SENSOR, Platform.SWITCH, Platform.COVER] if coordinator.serial_port else [Platform.SENSOR]
 
 
 type HomeOnConfigEntry = ConfigEntry[HomeOnAPI | HomeOnRS485Coordinator]
