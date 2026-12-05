@@ -144,3 +144,63 @@ class PJONSerialTests(unittest.TestCase):
         bus.listen()
         self.assertEqual(os.read(master, 2), b"\x06\x06")
         self.assertEqual(events, [(6, 5, 1)])
+
+    def test_silent_port_is_closed_and_read_retried_once(self):
+        from unittest.mock import patch
+
+        class Adapter:
+            def __init__(self, response=b""):
+                self.response = bytearray(response)
+                self.closed = False
+                self.writes = []
+
+            def write(self, data):
+                self.writes.append(data)
+                return len(data)
+
+            def read(self, size):
+                data = self.response[:size]
+                del self.response[:size]
+                if not data:
+                    return b""
+                return bytes(data)
+
+            def close(self):
+                self.closed = True
+
+        first = Adapter()
+        second = Adapter(pjon._frame(legacy_position_reply(6)))
+        bus = pjon.SerialBus("test", (6,))
+        self.addCleanup(bus.close)
+        with patch.object(pjon.serial, "Serial", side_effect=[first, second]) as factory:
+            states = bus.read_states((6,))
+        self.assertEqual(factory.call_count, 2)
+        self.assertTrue(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(states[6].positions, {17: 1})
+        self.assertEqual(first.writes, [pjon._request(6, bytes((pjon.QUERY_STATE,)))])
+        self.assertEqual(second.writes[0], first.writes[0])
+
+    def test_late_reply_is_collected_for_previously_queried_address(self):
+        from unittest.mock import patch
+
+        class Adapter:
+            def __init__(self):
+                self.response = bytearray()
+
+            def write(self, data):
+                if data == pjon._request(7, bytes((pjon.QUERY_STATE,))):
+                    self.response.extend(pjon._frame(legacy_position_reply(6)))
+                    self.response.extend(pjon._frame(legacy_position_reply(7)))
+
+            def read(self, size):
+                data = self.response[:size]
+                del self.response[:size]
+                return bytes(data)
+
+            def close(self):
+                pass
+
+        with patch.object(pjon.serial, "Serial", return_value=Adapter()):
+            states = pjon.read_serial_states("test", (6, 7))
+        self.assertEqual({module: s.positions for module, s in states.items()}, {6: {17: 1}, 7: {17: 1}})
