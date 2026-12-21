@@ -95,7 +95,16 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
                     )
                 if not states:
                     raise UpdateFailed("No RS485 states received after reopening the serial port")
-                return states
+                # A module can answer with only some channels. Preserve the last
+                # reported values for channels omitted from this poll.
+                previous = self.data or {}
+                return {
+                    module: ModuleState(
+                        outputs={**previous.get(module, ModuleState()).outputs, **state.outputs},
+                        positions={**previous.get(module, ModuleState()).positions, **state.positions},
+                    )
+                    for module, state in states.items()
+                }
             outputs = await async_read_outputs(self.host, self.port, self.modules)
             return {module: ModuleState(outputs=ports) for module, ports in outputs.items()}
         except (OSError, ValueError, TimeoutError) as err:
@@ -124,16 +133,19 @@ class HomeOnRS485Coordinator(DataUpdateCoordinator[dict[int, ModuleState]]):
             except (OSError, ValueError, TimeoutError) as err:
                 raise HomeAssistantError(f"Unable to send RS485 output command: {err}") from err
 
-            confirmed = {**data}
-            if module in response:
-                confirmed[module] = response[module]
-            else:
-                confirmed.pop(module, None)
-            self.async_set_updated_data(confirmed)
             if module not in response or response[module].outputs.get(channel) is not enabled:
                 raise HomeAssistantError(
                     f"RS485 module {module} did not confirm the requested state of output {channel}"
                 )
+            # The command response may contain a single channel. Keep the
+            # other channels and blind positions already known for this module.
+            reported = response[module]
+            confirmed = {**data}
+            confirmed[module] = ModuleState(
+                outputs={**state.outputs, **reported.outputs},
+                positions={**state.positions, **reported.positions},
+            )
+            self.async_set_updated_data(confirmed)
 
 
     async def async_move_blind(self, module: int, channel: int, command: int) -> None:
